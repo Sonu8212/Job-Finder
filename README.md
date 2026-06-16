@@ -36,18 +36,13 @@ Dependency direction flows inward: `Api -> Infrastructure -> Application -> Doma
    cd Job-Finder
    ```
 
-2. Configure secrets in `JobFinder.Api/appsettings.Development.json`:
-   ```json
-   {
-     "ConnectionStrings": {
-       "DefaultConnection": "Server=(localdb)\\mssqllocaldb;Database=JobFinderDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True"
-     },
-     "JwtSettings": {
-       "Secret": "<a long random secret>"
-     }
-   }
+2. Configure local secrets with the [.NET Secret Manager](https://learn.microsoft.com/aspnet/core/security/app-secrets) (these are stored outside the repo, never committed):
+   ```bash
+   cd JobFinder.Api
+   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=(localdb)\mssqllocaldb;Database=JobFinderDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True"
+   dotnet user-secrets set "JwtSettings:Secret" "<a long random secret>"
    ```
-   Never commit a real `Secret` value for non-local environments — use environment variables or a secrets manager instead.
+   `appsettings.Development.json` intentionally has no secret values — don't put real credentials there, it's committed to source control.
 
 3. Apply EF Core migrations:
    ```bash
@@ -101,6 +96,43 @@ curl -X POST https://localhost:<port>/api/auth/register \
 | `JwtSettings` | `Issuer` / `Audience` | JWT `iss`/`aud` claims |
 | `JwtSettings` | `AccessTokenExpiryInMinutes` | Access token lifetime |
 | `JwtSettings` | `RefreshTokenExpiryInDays` | Refresh token lifetime |
+| `KeyVault` | `Endpoint` | Azure Key Vault URI, e.g. `https://jobfinder-kv.vault.azure.net/` — see below |
+
+### Secrets management
+
+Locally, secrets live in the .NET Secret Manager (`dotnet user-secrets`), never in `appsettings.*.json`.
+
+In Azure (staging/production), secrets are pulled from **Azure Key Vault** instead. Set `KeyVault:Endpoint` in that environment's configuration (e.g. an App Service application setting) and the app loads `ConnectionStrings:DefaultConnection` and `JwtSettings:Secret` from the vault at startup, overriding anything in `appsettings.json`. If `KeyVault:Endpoint` is not set, Key Vault is skipped entirely (this is what keeps local dev simple).
+
+Setup:
+
+1. Create the vault and secrets (colons in config keys become `--` in Key Vault secret names):
+   ```bash
+   az keyvault create --name jobfinder-kv --resource-group <rg> --location <region>
+
+   az keyvault secret set --vault-name jobfinder-kv \
+     --name "ConnectionStrings--DefaultConnection" \
+     --value "<production connection string>"
+
+   az keyvault secret set --vault-name jobfinder-kv \
+     --name "JwtSettings--Secret" \
+     --value "<a long random secret>"
+   ```
+
+2. Grant the app's managed identity (or your Azure AD principal, for local testing against the real vault) the **Key Vault Secrets User** role:
+   ```bash
+   az keyvault set-policy --name jobfinder-kv \
+     --object-id <managed-identity-or-user-object-id> \
+     --secret-permissions get list
+   ```
+
+3. Set `KeyVault:Endpoint` to `https://jobfinder-kv.vault.azure.net/` in that environment.
+
+Authentication to Key Vault uses `DefaultAzureCredential`, which automatically picks up:
+- A managed identity when running in Azure (App Service, Container Apps, etc.)
+- Your `az login` session or Visual Studio/VS Code sign-in when running locally against a real vault
+
+> **Note:** the JWT secret previously committed to this repo's history (`appsettings.Development.json`) has been rotated and removed. If you forked or cloned before this change, treat that old value as compromised.
 
 ## Project status
 

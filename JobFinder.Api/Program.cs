@@ -1,4 +1,5 @@
 using System.Text;
+using Azure.Identity;
 using JobFinder.Domain.Enums;
 using JobFinder.Infrastructure;
 using JobFinder.Infrastructure.Settings;
@@ -8,6 +9,22 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// ─── Azure Key Vault ─────────────────────────────────────────────
+// Pulls ConnectionStrings:DefaultConnection and JwtSettings:Secret (and
+// anything else) from Key Vault, overriding appsettings/env vars.
+// Only activates when KeyVault:Endpoint is set (e.g. in Azure App Service
+// config) so local development can keep using user-secrets without
+// needing Azure credentials. Secret names in the vault use "--" in place
+// of ":" (e.g. "JwtSettings--Secret", "ConnectionStrings--DefaultConnection")
+// since Key Vault names can't contain colons.
+var keyVaultEndpoint = builder.Configuration["KeyVault:Endpoint"];
+if (!string.IsNullOrWhiteSpace(keyVaultEndpoint))
+{
+    builder.Configuration.AddAzureKeyVault(
+        new Uri(keyVaultEndpoint),
+        new DefaultAzureCredential());
+}
 
 // Add services to the container.
 
@@ -42,6 +59,12 @@ builder.Services.AddInfrastructure(builder.Configuration);
 // ─── JWT authentication ─────────────────────────────────────────
 var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
     ?? throw new InvalidOperationException("JwtSettings section is missing from configuration.");
+if (string.IsNullOrWhiteSpace(jwtSettings.Secret))
+{
+    throw new InvalidOperationException(
+        "JwtSettings:Secret is not configured. Set it via user-secrets locally, " +
+        "or via Azure Key Vault (secret name 'JwtSettings--Secret') in other environments.");
+}
 
 builder.Services.AddAuthentication(options =>
 {
