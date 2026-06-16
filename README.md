@@ -140,7 +140,20 @@ Response:
 }
 ```
 
-Possible responses: `200` with results, `402` once credits are exhausted, `400` for a missing/invalid `keyword`, `401` if unauthenticated.
+Possible responses: `200` with results, `402` once credits are exhausted, `400` for a missing/invalid `keyword`, `401` if unauthenticated (including an expired access token — refresh and retry; a failed/unauthenticated request never costs a credit).
+
+Verified example — `keyword=data analyst`, `location=New York` returned real, current listings (truncated):
+
+```json
+{
+  "results": [
+    { "title": "Aladdin Integration Data Analyst", "companyName": "Capgemini", "location": "New York, New York, US" },
+    { "title": "Senior Data Analyst (FGP) Manhattan, Analytics", "companyName": "NYU Langone" },
+    { "title": "Data Analyst - US Banks Analytics, Assistant Vice President", "companyName": "Morgan Stanley" }
+  ],
+  "remainingSearchPoints": 8
+}
+```
 
 ### Architecture
 
