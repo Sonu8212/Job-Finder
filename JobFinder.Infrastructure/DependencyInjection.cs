@@ -34,6 +34,8 @@ namespace JobFinder.Infrastructure
                 options => configuration.GetSection(AppSettings.SectionName).Bind(options));
             services.Configure<RapidApiSettings>(
                 options => configuration.GetSection(RapidApiSettings.SectionName).Bind(options));
+            services.Configure<RedisSettings>(
+                options => configuration.GetSection(RedisSettings.SectionName).Bind(options));
 
             // ─── 2. Register the DbContext ─────────────────────────────
             services.AddDbContext<ApplicationDbContext>(options =>
@@ -77,14 +79,35 @@ namespace JobFinder.Infrastructure
             services.AddScoped<IEmailSender, SmtpEmailSender>();
             services.AddScoped<INotificationService, EmailNotificationService>();
 
-            // ─── 5. Register job search (RapidAPI / JSearch) services ──
-            services.AddHttpClient<IJobSearchProvider, JSearchJobSearchProvider>((sp, client) =>
+            // ─── 5. Distributed cache (Redis, or in-memory fallback) ───
+            var redisConnectionString = configuration.GetSection(RedisSettings.SectionName)["ConnectionString"];
+            if (!string.IsNullOrWhiteSpace(redisConnectionString))
+            {
+                services.AddStackExchangeRedisCache(options =>
+                {
+                    options.Configuration = redisConnectionString;
+                    options.InstanceName = configuration.GetSection(RedisSettings.SectionName)["InstanceName"];
+                });
+            }
+            else
+            {
+                // No Redis configured — fine for local dev / a single instance,
+                // but won't share the cache across multiple app instances.
+                services.AddDistributedMemoryCache();
+            }
+
+            // ─── 6. Register job search (RapidAPI / JSearch) services ──
+            // JSearchJobSearchProvider is the real HTTP call; CachedJobSearchProvider
+            // wraps it with Redis/memory caching and is what callers resolve via
+            // IJobSearchProvider.
+            services.AddHttpClient<JSearchJobSearchProvider>((sp, client) =>
             {
                 var rapidApiSettings = sp.GetRequiredService<IOptions<RapidApiSettings>>().Value;
                 client.BaseAddress = new Uri(rapidApiSettings.BaseUrl);
                 client.DefaultRequestHeaders.Add("X-RapidAPI-Key", rapidApiSettings.ApiKey);
                 client.DefaultRequestHeaders.Add("X-RapidAPI-Host", rapidApiSettings.Host);
             });
+            services.AddScoped<IJobSearchProvider, CachedJobSearchProvider>();
             services.AddScoped<IJobSearchService, JobSearchService>();
 
             return services;

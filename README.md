@@ -144,15 +144,18 @@ Possible responses: `200` with results, `402` once credits are exhausted, `400` 
 
 ### Architecture
 
-Same two-layer pattern as notifications — accounting logic is separate from the third-party transport:
+Same two-layer pattern as notifications — accounting logic is separate from the third-party transport, and caching is a third layer wrapped around the transport:
 
 ```
 JobsController ──▶ IJobSearchService ──▶ IJobSearchProvider ──▶ RapidAPI (JSearch)
-                    (credit accounting)    (how to fetch listings)
+                    (credit accounting)   (CachedJobSearchProvider)
+                                                │
+                                                ▼
+                                          JSearchJobSearchProvider (real HTTP call)
 ```
 
-- `IJobSearchService` (`JobSearchService`) checks remaining credits, calls the provider, and only decrements a credit on success.
-- `IJobSearchProvider` (`JSearchJobSearchProvider`) calls [JSearch on RapidAPI](https://rapidapi.com/) and maps its response into `JobListingDto`. Swapping providers (a different RapidAPI listing, or a different vendor entirely) means implementing `IJobSearchProvider` again — `JobSearchService` and the controller don't change.
+- `IJobSearchService` (`JobSearchService`) checks remaining credits, calls the provider, and only decrements a credit on success. **A cache hit still costs the user a credit** — caching protects the third-party API's quota, not the user's own search allowance.
+- `IJobSearchProvider` is resolved as `CachedJobSearchProvider`, which checks the cache (Redis, or an in-memory fallback — see below) keyed by normalized `keyword:location:page`, and only calls the real `JSearchJobSearchProvider` on a miss. Swapping the underlying provider (a different RapidAPI listing, or a different vendor) means implementing `IJobSearchProvider`/wrapping it in the cache decorator — `JobSearchService` and the controller don't change.
 
 ### RapidAPI configuration
 
@@ -165,6 +168,26 @@ JobsController ──▶ IJobSearchService ──▶ IJobSearchProvider ──�
 ```bash
 dotnet user-secrets set "RapidApi:ApiKey" "<your RapidAPI key>"
 ```
+
+### Job search caching (Redis)
+
+Search results are cached for `Redis:JobSearchCacheDurationMinutes` (default 20) to avoid burning RapidAPI's limited quota on repeat or popular queries. If `Redis:ConnectionString` isn't set, the app falls back to an in-process memory cache automatically — fine for local dev or a single instance, but it won't share the cache across multiple app instances, so set a real Redis connection string for any multi-instance deployment.
+
+| Key | Description |
+|---|---|
+| `Redis:ConnectionString` | e.g. `localhost:6379` locally, or an Azure Cache for Redis connection string (includes an access key — set via user-secrets/Key Vault, never `appsettings.json`). Empty = in-memory fallback. |
+| `Redis:InstanceName` | Key prefix used in Redis (default `JobFinder:`) |
+| `Redis:JobSearchCacheDurationMinutes` | How long job search results stay cached |
+
+Run Redis locally with Docker:
+```bash
+docker run -d --name jobfinder-redis -p 6379:6379 redis:7
+dotnet user-secrets set "Redis:ConnectionString" "localhost:6379"
+```
+
+In Azure: provision an Azure Cache for Redis instance and put its connection string in Key Vault as `Redis--ConnectionString`.
+
+Verified locally (in-memory fallback, no Redis running): identical search repeated twice — first call ~5.8s (cache miss, hit RapidAPI), second call ~0.08s (cache hit, no RapidAPI call), results byte-identical, search credit deducted both times.
 
 ## Configuration reference
 
@@ -219,6 +242,7 @@ Authentication to Key Vault uses `DefaultAzureCredential`, which automatically p
 - [x] Role-based claims (`Admin`, `Employer`, `JobSeeker`)
 - [x] Email confirmation on registration (SMTP-backed)
 - [x] Job search via RapidAPI (JSearch) with per-user search credits
+- [x] Redis-backed job search caching (in-memory fallback if unconfigured)
 - [ ] Azure Service Bus–based notification delivery
 - [ ] Search credit top-up / purchase flow
 - [ ] Job postings / applications domain
