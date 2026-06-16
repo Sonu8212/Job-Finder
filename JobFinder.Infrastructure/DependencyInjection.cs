@@ -24,9 +24,13 @@ namespace JobFinder.Infrastructure
             this IServiceCollection services,
             IConfiguration configuration)
         {
-            // ─── 1. Bind JwtSettings from appsettings.json ─────────────
+            // ─── 1. Bind settings from configuration ───────────────────
             services.Configure<JwtSettings>(
                 options => configuration.GetSection(JwtSettings.SectionName).Bind(options));
+            services.Configure<EmailSettings>(
+                options => configuration.GetSection(EmailSettings.SectionName).Bind(options));
+            services.Configure<AppSettings>(
+                options => configuration.GetSection(AppSettings.SectionName).Bind(options));
 
             // ─── 2. Register the DbContext ─────────────────────────────
             services.AddDbContext<ApplicationDbContext>(options =>
@@ -54,16 +58,21 @@ namespace JobFinder.Infrastructure
                 // User settings
                 options.User.RequireUniqueEmail = true;
 
-                // Email confirmation (off for now — Sprint 9 will enable)
-                options.SignIn.RequireConfirmedEmail = false;
+                // Email confirmation. Note: this option only auto-enforces when
+                // signing in via SignInManager; AuthService uses UserManager
+                // directly, so it also explicitly checks user.EmailConfirmed
+                // in LoginAsync.
+                options.SignIn.RequireConfirmedEmail = true;
                 options.SignIn.RequireConfirmedAccount = false;
             })
             .AddEntityFrameworkStores<ApplicationDbContext>()
             .AddDefaultTokenProviders();
 
-            // ─── 4. Register auth services ─────────────────────────────
+            // ─── 4. Register auth + notification services ──────────────
             services.AddScoped<ITokenService, TokenService>();
             services.AddScoped<IAuthService, AuthService>();
+            services.AddScoped<IEmailSender, SmtpEmailSender>();
+            services.AddScoped<INotificationService, EmailNotificationService>();
 
             return services;
         }

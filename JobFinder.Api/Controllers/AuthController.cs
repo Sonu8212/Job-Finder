@@ -29,6 +29,23 @@ namespace JobFinder.Api.Controllers
             return Ok(result.Data);
         }
 
+        [HttpGet("confirm-email")]
+        public async Task<IActionResult> ConfirmEmail([FromQuery] string userId, [FromQuery] string token)
+        {
+            if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(token))
+            {
+                return BadRequest(new { errors = new[] { "userId and token are required." } });
+            }
+
+            var result = await _authService.ConfirmEmailAsync(userId, token);
+            if (!result.Succeeded)
+            {
+                return BadRequest(new { errors = result.Errors });
+            }
+
+            return Ok(new { message = "Email confirmed. You can now log in." });
+        }
+
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequestDto request)
         {

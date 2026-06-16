@@ -1,3 +1,4 @@
+using System.Text;
 using JobFinder.Application.Common;
 using JobFinder.Application.DTOs;
 using JobFinder.Application.Interfaces;
@@ -5,6 +6,7 @@ using JobFinder.Domain.Entities;
 using JobFinder.Domain.Enums;
 using JobFinder.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 
 namespace JobFinder.Infrastructure.Services
@@ -14,26 +16,32 @@ namespace JobFinder.Infrastructure.Services
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly RoleManager<IdentityRole> _roleManager;
         private readonly ITokenService _tokenService;
+        private readonly INotificationService _notificationService;
         private readonly JwtSettings _jwtSettings;
+        private readonly AppSettings _appSettings;
 
         public AuthService(
             UserManager<ApplicationUser> userManager,
             RoleManager<IdentityRole> roleManager,
             ITokenService tokenService,
-            IOptions<JwtSettings> jwtSettings)
+            INotificationService notificationService,
+            IOptions<JwtSettings> jwtSettings,
+            IOptions<AppSettings> appSettings)
         {
             _userManager = userManager;
             _roleManager = roleManager;
             _tokenService = tokenService;
+            _notificationService = notificationService;
             _jwtSettings = jwtSettings.Value;
+            _appSettings = appSettings.Value;
         }
 
-        public async Task<Result<AuthResponseDto>> RegisterAsync(RegisterRequestDto request)
+        public async Task<Result<RegisterResponseDto>> RegisterAsync(RegisterRequestDto request)
         {
             var existing = await _userManager.FindByEmailAsync(request.Email);
             if (existing is not null)
             {
-                return Result<AuthResponseDto>.Failure("An account with this email already exists.");
+                return Result<RegisterResponseDto>.Failure("An account with this email already exists.");
             }
 
             // Never allow self-registration into the Admin role.
@@ -54,13 +62,20 @@ namespace JobFinder.Infrastructure.Services
             var createResult = await _userManager.CreateAsync(user, request.Password);
             if (!createResult.Succeeded)
             {
-                return Result<AuthResponseDto>.Failure(createResult.Errors.Select(e => e.Description));
+                return Result<RegisterResponseDto>.Failure(createResult.Errors.Select(e => e.Description));
             }
 
             await EnsureRoleExistsAsync(role);
             await _userManager.AddToRoleAsync(user, role);
 
-            return await IssueTokensAsync(user);
+            await SendEmailConfirmationAsync(user);
+
+            return Result<RegisterResponseDto>.Success(new RegisterResponseDto
+            {
+                UserId = user.Id,
+                Email = user.Email!,
+                Message = "Registration successful. Please check your email to confirm your account before logging in."
+            });
         }
 
         public async Task<Result<AuthResponseDto>> LoginAsync(LoginRequestDto request)
@@ -83,11 +98,48 @@ namespace JobFinder.Infrastructure.Services
                 return Result<AuthResponseDto>.Failure("Invalid email or password.");
             }
 
+            if (!user.EmailConfirmed)
+            {
+                return Result<AuthResponseDto>.Failure("Please confirm your email before logging in.");
+            }
+
             await _userManager.ResetAccessFailedCountAsync(user);
             user.LastLoginAt = DateTime.UtcNow;
             await _userManager.UpdateAsync(user);
 
             return await IssueTokensAsync(user);
+        }
+
+        public async Task<Result<bool>> ConfirmEmailAsync(string userId, string token)
+        {
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user is null)
+            {
+                return Result<bool>.Failure("Invalid confirmation link.");
+            }
+
+            if (user.EmailConfirmed)
+            {
+                return Result<bool>.Success(true);
+            }
+
+            string decodedToken;
+            try
+            {
+                decodedToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(token));
+            }
+            catch (FormatException)
+            {
+                return Result<bool>.Failure("Invalid confirmation link.");
+            }
+
+            var result = await _userManager.ConfirmEmailAsync(user, decodedToken);
+            if (!result.Succeeded)
+            {
+                return Result<bool>.Failure(result.Errors.Select(e => e.Description));
+            }
+
+            return Result<bool>.Success(true);
         }
 
         public async Task<Result<AuthResponseDto>> RefreshTokenAsync(RefreshTokenRequestDto request)
@@ -153,6 +205,16 @@ namespace JobFinder.Infrastructure.Services
                 RefreshToken = refreshToken,
                 AccessTokenExpiresAt = expiresAt
             });
+        }
+
+        private async Task SendEmailConfirmationAsync(ApplicationUser user)
+        {
+            var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+            var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+            var confirmationLink =
+                $"{_appSettings.ApiBaseUrl}/api/auth/confirm-email?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(encodedToken)}";
+
+            await _notificationService.SendEmailConfirmationAsync(user.Email!, user.FullName, confirmationLink);
         }
 
         private async Task EnsureRoleExistsAsync(string role)

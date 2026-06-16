@@ -62,8 +62,9 @@ The API issues short-lived JWT access tokens plus a long-lived refresh token. To
 
 | Endpoint | Method | Auth required | Description |
 |---|---|---|---|
-| `/api/auth/register` | POST | No | Create an account (defaults to `JobSeeker`; `Admin` cannot be self-assigned) |
-| `/api/auth/login` | POST | No | Authenticate and receive an access + refresh token |
+| `/api/auth/register` | POST | No | Create an account (defaults to `JobSeeker`; `Admin` cannot be self-assigned). Sends an email confirmation link; does **not** return tokens. |
+| `/api/auth/confirm-email` | GET | No | Confirms the account via the link sent by `register` (`?userId=&token=`) |
+| `/api/auth/login` | POST | No | Authenticate and receive an access + refresh token. Fails until the email is confirmed. |
 | `/api/auth/refresh` | POST | No | Exchange an expired access token + valid refresh token for a new pair |
 | `/api/auth/logout` | POST | Yes | Revoke the current user's stored refresh token |
 | `/api/auth/me` | GET | Yes | Return the authenticated user's id, email, and roles |
@@ -86,6 +87,33 @@ curl -X POST https://localhost:<port>/api/auth/register \
     "confirmPassword": "Passw0rd!"
   }'
 ```
+
+## Notifications (email)
+
+Email is sent through a two-layer abstraction so the delivery mechanism can change without touching call sites:
+
+```
+AuthService ──▶ INotificationService ──▶ IEmailSender ──▶ SMTP
+                (what to send)           (how to send)
+```
+
+- `INotificationService` ([JobFinder.Application/Interfaces/INotificationService.cs](JobFinder.Application/Interfaces/INotificationService.cs)) — domain-level intent, e.g. "send an email confirmation". Implemented by `EmailNotificationService`, which builds the email content.
+- `IEmailSender` ([JobFinder.Application/Interfaces/IEmailSender.cs](JobFinder.Application/Interfaces/IEmailSender.cs)) — raw transport. Implemented today by `SmtpEmailSender`.
+
+If `EmailSettings:SmtpHost` isn't configured, sending is skipped and the email body (including the confirmation link) is written to the application log instead — handy for local dev without real SMTP credentials.
+
+### Planned: Azure Service Bus
+
+The next step is to make `INotificationService` publish a message to an Azure Service Bus queue/topic instead of sending synchronously, with a separate consumer (a hosted service or Azure Function) that calls `IEmailSender`. Because controllers and `AuthService` only depend on `INotificationService`, that change is isolated to the Infrastructure layer — no call sites need to change.
+
+### Email configuration
+
+| Key | Description |
+|---|---|
+| `EmailSettings:SmtpHost` / `SmtpPort` | SMTP server (leave `SmtpHost` empty locally to log instead of send) |
+| `EmailSettings:SmtpUsername` / `SmtpPassword` | SMTP credentials — set via user-secrets or Key Vault, never in `appsettings.json` |
+| `EmailSettings:FromAddress` / `FromName` | Sender shown to recipients |
+| `App:ApiBaseUrl` | Base URL used to build the confirmation link sent in emails |
 
 ## Configuration reference
 
@@ -138,6 +166,7 @@ Authentication to Key Vault uses `DefaultAzureCredential`, which automatically p
 
 - [x] User registration, login, JWT issuance, refresh, logout
 - [x] Role-based claims (`Admin`, `Employer`, `JobSeeker`)
+- [x] Email confirmation on registration (SMTP-backed)
+- [ ] Azure Service Bus–based notification delivery
 - [ ] Job postings / applications domain
 - [ ] Admin provisioning workflow
-- [ ] Email confirmation
