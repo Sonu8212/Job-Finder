@@ -1,0 +1,6 @@
+@JobFinder.Api_HostAddress = http://localhost:5150
+
+GET {{JobFinder.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
