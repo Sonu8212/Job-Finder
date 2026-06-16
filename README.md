@@ -115,6 +115,57 @@ The next step is to make `INotificationService` publish a message to an Azure Se
 | `EmailSettings:FromAddress` / `FromName` | Sender shown to recipients |
 | `App:ApiBaseUrl` | Base URL used to build the confirmation link sent in emails |
 
+## Job search & search credits
+
+Every new account is granted a number of **search credits** (`SearchPoints` on the user) at registration: 10 for `JobSeeker`/`Employer`, 20 for `Admin`. Each call to `/api/jobs/search` costs 1 credit, deducted only if the search actually succeeds. Once a user's credits hit 0, further searches return `402 Payment Required` — there's no top-up mechanism yet (see Project status).
+
+| Endpoint | Method | Auth required | Description |
+|---|---|---|---|
+| `/api/jobs/search` | GET | Yes | Search jobs by `keyword` (required), `location` (optional), `page` (default 1). Costs 1 search credit. |
+
+```bash
+curl -G "https://localhost:<port>/api/jobs/search" \
+  --data-urlencode "keyword=software developer" \
+  --data-urlencode "location=Chicago" \
+  -H "Authorization: Bearer <accessToken>"
+```
+
+Response:
+```json
+{
+  "results": [
+    { "title": "...", "companyName": "...", "location": "...", "isRemote": false, "employmentType": "...", "applyUrl": "...", "postedAt": "...", "source": "..." }
+  ],
+  "remainingSearchPoints": 9
+}
+```
+
+Possible responses: `200` with results, `402` once credits are exhausted, `400` for a missing/invalid `keyword`, `401` if unauthenticated.
+
+### Architecture
+
+Same two-layer pattern as notifications — accounting logic is separate from the third-party transport:
+
+```
+JobsController ──▶ IJobSearchService ──▶ IJobSearchProvider ──▶ RapidAPI (JSearch)
+                    (credit accounting)    (how to fetch listings)
+```
+
+- `IJobSearchService` (`JobSearchService`) checks remaining credits, calls the provider, and only decrements a credit on success.
+- `IJobSearchProvider` (`JSearchJobSearchProvider`) calls [JSearch on RapidAPI](https://rapidapi.com/) and maps its response into `JobListingDto`. Swapping providers (a different RapidAPI listing, or a different vendor entirely) means implementing `IJobSearchProvider` again — `JobSearchService` and the controller don't change.
+
+### RapidAPI configuration
+
+| Key | Description |
+|---|---|
+| `RapidApi:ApiKey` | Your RapidAPI key — set via user-secrets locally or Key Vault in other environments (secret name `RapidApi--ApiKey`), never in `appsettings.json` |
+| `RapidApi:Host` | RapidAPI `X-RapidAPI-Host` header value, e.g. `jsearch.p.rapidapi.com` |
+| `RapidApi:BaseUrl` | Base URL for the provider, e.g. `https://jsearch.p.rapidapi.com` |
+
+```bash
+dotnet user-secrets set "RapidApi:ApiKey" "<your RapidAPI key>"
+```
+
 ## Configuration reference
 
 | Section | Key | Description |
@@ -167,6 +218,8 @@ Authentication to Key Vault uses `DefaultAzureCredential`, which automatically p
 - [x] User registration, login, JWT issuance, refresh, logout
 - [x] Role-based claims (`Admin`, `Employer`, `JobSeeker`)
 - [x] Email confirmation on registration (SMTP-backed)
+- [x] Job search via RapidAPI (JSearch) with per-user search credits
 - [ ] Azure Service Bus–based notification delivery
+- [ ] Search credit top-up / purchase flow
 - [ ] Job postings / applications domain
 - [ ] Admin provisioning workflow

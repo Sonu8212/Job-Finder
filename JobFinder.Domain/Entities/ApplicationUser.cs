@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,6 +21,11 @@ namespace JobFinder.Domain.Entities
         // Refresh token fields (used in Sprint 7)
         public string? RefreshToken { get; set; }
         public DateTime? RefreshTokenExpiryTime { get; set; }
+
+        // Job search credits. Granted at registration based on role
+        // (see Domain.Enums.SearchPointsDefaults); decremented by 1 per
+        // successful job search via the third-party search provider.
+        public int SearchPoints { get; set; }
 
         // Computed convenience property
         public string FullName => $"{FirstName} {LastName}".Trim();

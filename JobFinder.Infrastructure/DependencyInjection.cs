@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Identity.Core;
+using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,6 +32,8 @@ namespace JobFinder.Infrastructure
                 options => configuration.GetSection(EmailSettings.SectionName).Bind(options));
             services.Configure<AppSettings>(
                 options => configuration.GetSection(AppSettings.SectionName).Bind(options));
+            services.Configure<RapidApiSettings>(
+                options => configuration.GetSection(RapidApiSettings.SectionName).Bind(options));
 
             // ─── 2. Register the DbContext ─────────────────────────────
             services.AddDbContext<ApplicationDbContext>(options =>
@@ -73,6 +76,16 @@ namespace JobFinder.Infrastructure
             services.AddScoped<IAuthService, AuthService>();
             services.AddScoped<IEmailSender, SmtpEmailSender>();
             services.AddScoped<INotificationService, EmailNotificationService>();
+
+            // ─── 5. Register job search (RapidAPI / JSearch) services ──
+            services.AddHttpClient<IJobSearchProvider, JSearchJobSearchProvider>((sp, client) =>
+            {
+                var rapidApiSettings = sp.GetRequiredService<IOptions<RapidApiSettings>>().Value;
+                client.BaseAddress = new Uri(rapidApiSettings.BaseUrl);
+                client.DefaultRequestHeaders.Add("X-RapidAPI-Key", rapidApiSettings.ApiKey);
+                client.DefaultRequestHeaders.Add("X-RapidAPI-Host", rapidApiSettings.Host);
+            });
+            services.AddScoped<IJobSearchService, JobSearchService>();
 
             return services;
         }

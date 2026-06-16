@@ -59,6 +59,8 @@ namespace JobFinder.Infrastructure.Services
                 CreatedAt = DateTime.UtcNow
             };
 
+            user.SearchPoints = SearchPointsDefaults.ForRole(role);
+
             var createResult = await _userManager.CreateAsync(user, request.Password);
             if (!createResult.Succeeded)
             {
@@ -74,6 +76,7 @@ namespace JobFinder.Infrastructure.Services
             {
                 UserId = user.Id,
                 Email = user.Email!,
+                SearchPoints = user.SearchPoints,
                 Message = "Registration successful. Please check your email to confirm your account before logging in."
             });
         }
@@ -203,7 +206,8 @@ namespace JobFinder.Infrastructure.Services
                 Roles = roles,
                 AccessToken = accessToken,
                 RefreshToken = refreshToken,
-                AccessTokenExpiresAt = expiresAt
+                AccessTokenExpiresAt = expiresAt,
+                SearchPoints = user.SearchPoints
             });
         }
 
